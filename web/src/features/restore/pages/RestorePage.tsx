@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import type { ID } from "@/shared/types";
 import { errorText } from "@/shared/lib/api";
-import { formatDateTime } from "@/shared/lib/format";
+import { formatDateTime, formatPercent } from "@/shared/lib/format";
 import { StateBadge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
@@ -26,9 +26,11 @@ import {
   useRestoreJobs,
   useRestoreStatus,
 } from "../hooks";
-import { kindForTargetType, RESTORE_KINDS } from "../types";
+import { isActiveRestoreState, kindForTargetType, RESTORE_KINDS } from "../types";
 import type { RestoreKind, RestorePlan, RestoreSnapshot } from "../types";
-import { useAgents } from "@/features/agents/hooks";
+import { useAgent, useAgents } from "@/features/agents/hooks";
+import { useSnapshot } from "@/features/catalog/hooks";
+import { usePolicy } from "@/features/policies/hooks";
 
 // Restore wizard: select snapshot → targets → destination → explicit typed
 // confirm → execute → status polling. Overwrite warnings from the plan are
@@ -64,6 +66,7 @@ export function RestorePage() {
   const [plan, setPlan] = useState<RestorePlan | undefined>(undefined);
   const [typed, setTyped] = useState("");
   const [jobId, setJobId] = useState<ID | undefined>(undefined);
+  const [detailJobId, setDetailJobId] = useState<ID | undefined>(undefined);
   const [historyOffset, setHistoryOffset] = useState(0);
 
   const snapshots = useRestorableSnapshots();
@@ -240,13 +243,9 @@ export function RestorePage() {
                   <li key={j.id}>
                     <button
                       type="button"
-                      onClick={() => setJobId(j.id)}
-                      title="Track this job above"
-                      className={
-                        j.id === jobId
-                          ? "flex w-full items-center gap-3 rounded-md border border-primary bg-primary/5 px-3 py-2 text-left text-sm"
-                          : "flex w-full items-center gap-3 rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-surface"
-                      }
+                      onClick={() => setDetailJobId(j.id)}
+                      title="View job detail"
+                      className="flex w-full items-center gap-3 rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-surface"
                     >
                       <StateBadge state={j.state} />
                       <code className="min-w-0 flex-1 truncate font-mono text-xs">{j.id}</code>
@@ -540,6 +539,102 @@ export function RestorePage() {
           </div>
         )}
       </Dialog>
+
+      <RestoreJobDetail jobId={detailJobId} onClose={() => setDetailJobId(undefined)} />
     </div>
+  );
+}
+
+function RestoreJobDetail({ jobId, onClose }: { jobId: ID | undefined; onClose: () => void }) {
+  const detail = useRestoreStatus(jobId);
+
+  const job = detail.data;
+  const agent = useAgent(job?.agent_id);
+  const snap = useSnapshot(job?.snapshot_id);
+  const snapshot = snap.data?.snapshot;
+  const policy = usePolicy(snapshot?.policy_id);
+  const active = job !== undefined && isActiveRestoreState(job.state);
+
+  return (
+    <Dialog open={jobId !== undefined} title="Restore job detail" description={jobId} wide onClose={onClose}>
+      <div>
+        {job === undefined ? (
+          <p className="text-sm text-gray-500">{detail.isLoading ? "Loading job…" : "Could not load this job."}</p>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <StateBadge state={job.state} />
+              {active && <span className="text-xs text-gray-500">· live</span>}
+              {job.approved_by !== undefined && job.approved_by !== "" && (
+                <span className="text-xs text-gray-500">approved by {job.approved_by}</span>
+              )}
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-xs text-gray-500">
+                <span>Progress</span>
+                <span>{job.progress === undefined ? "—" : formatPercent(job.progress)}</span>
+              </div>
+              <Progress value={job.progress} />
+            </div>
+
+            <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+              <div className="flex justify-between gap-2">
+                <dt className="text-gray-500">Agent</dt>
+                <dd className="font-medium" title={job.agent_id}>
+                  {agent.data?.hostname ?? job.agent_id}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-gray-500">Policy</dt>
+                <dd className="font-medium" title={snapshot?.policy_id ?? ""}>
+                  {policy.data?.name ?? (snapshot?.policy_id ?? "—")}
+                  {snapshot !== undefined && (
+                    <span className="text-gray-500"> v{snapshot.policy_version}</span>
+                  )}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-gray-500">Snapshot</dt>
+                <dd className="font-mono text-xs" title={job.snapshot_id}>
+                  {snapshot !== undefined ? `${snapshot.selector} (${snapshot.target_type})` : job.snapshot_id}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-gray-500">Target path</dt>
+                <dd className="font-mono text-xs">{job.target_path ?? "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-gray-500">Paths subset</dt>
+                <dd className="min-w-0 truncate font-mono text-xs" title={(job.paths ?? []).join(", ")}>
+                  {(job.paths ?? []).length > 0 ? (job.paths ?? []).join(", ") : "whole scope"}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-gray-500">Started / updated</dt>
+                <dd className="text-xs">
+                  {formatDateTime(job.created_at)} → {formatDateTime(job.updated_at)}
+                </dd>
+              </div>
+            </dl>
+
+            {(job.error_code ?? "") !== "" || (job.error_message ?? "") !== "" ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm">
+                <p className="font-medium text-destructive">
+                  {job.error_code !== undefined && job.error_code !== "" ? `${job.error_code}: ` : ""}
+                  {job.error_message ?? "Restore failed."}
+                </p>
+              </div>
+            ) : null}
+
+            <div className="flex justify-end">
+              <Button type="button" variant="outline" onClick={onClose}>
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </Dialog>
   );
 }
