@@ -253,6 +253,12 @@ func (s *Service) Status(ctx context.Context, jobID string) (*domain.RestoreJob,
 	return s.reporter.GetRestoreJob(ctx, jobID)
 }
 
+// List returns one page of restore jobs (all agents when agentID is empty),
+// newest first, for the restore history view.
+func (s *Service) List(ctx context.Context, opts domain.ListOptions, agentID string) (domain.ListResult[domain.RestoreJob], error) {
+	return s.reporter.ListRestoreJobs(ctx, opts, strings.TrimSpace(agentID))
+}
+
 // randomID returns a 128-bit hex identifier.
 func randomID() string {
 	var b [16]byte

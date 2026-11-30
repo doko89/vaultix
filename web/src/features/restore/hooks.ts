@@ -5,6 +5,7 @@ import {
   currentActor,
   executeRestore,
   listRestorableSnapshots,
+  listRestoreJobs,
   planRestore,
   restoreStatus,
 } from "./api";
@@ -39,6 +40,19 @@ export function useConfirmRestore() {
 export function useExecuteRestore() {
   return useMutation({
     mutationFn: ({ token, actor }: { token: string; actor: string }) => executeRestore(token, actor),
+  });
+}
+
+export function useRestoreJobs(opts: { limit?: number; offset?: number } = {}) {
+  const { limit = 20, offset = 0 } = opts;
+  return useQuery({
+    queryKey: [...RESTORE_KEY, "jobs", limit, offset],
+    queryFn: () => listRestoreJobs({ limit, offset }),
+    // Poll only while something is still running; history is static otherwise.
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      return items.some((j) => isActiveRestoreState(j.state)) ? POLL_MS : false;
+    },
   });
 }
 

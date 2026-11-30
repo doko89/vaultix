@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { RotateCcw } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import type { ID } from "@/shared/types";
 import { errorText } from "@/shared/lib/api";
@@ -10,15 +11,19 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Dialog } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
 import { PageHeader } from "@/shared/ui/page-header";
+import { Pagination } from "@/shared/ui/pagination";
 import { Progress } from "@/shared/ui/progress";
 import { Select } from "@/shared/ui/select";
+import { TableSkeleton } from "@/shared/ui/skeleton";
 import { useToasts } from "@/shared/ui/toast";
 import {
+  RESTORE_KEY,
   useConfirmRestore,
   useCurrentActor,
   useExecuteRestore,
   usePlanRestore,
   useRestorableSnapshots,
+  useRestoreJobs,
   useRestoreStatus,
 } from "../hooks";
 import { kindForTargetType, RESTORE_KINDS } from "../types";
@@ -41,6 +46,8 @@ const STEP_LABEL: Record<Step, string> = {
 
 const STEPS: Step[] = ["snapshot", "options", "plan", "confirm", "status"];
 
+const HISTORY_PAGE_SIZE = 20;
+
 export function RestorePage() {
   const [searchParams] = useSearchParams();
   const preselected = searchParams.get("snapshot") ?? undefined;
@@ -57,6 +64,7 @@ export function RestorePage() {
   const [plan, setPlan] = useState<RestorePlan | undefined>(undefined);
   const [typed, setTyped] = useState("");
   const [jobId, setJobId] = useState<ID | undefined>(undefined);
+  const [historyOffset, setHistoryOffset] = useState(0);
 
   const snapshots = useRestorableSnapshots();
   const agents = useAgents({ limit: 100 });
@@ -65,6 +73,8 @@ export function RestorePage() {
   const confirmMut = useConfirmRestore();
   const executeMut = useExecuteRestore();
   const status = useRestoreStatus(jobId);
+  const history = useRestoreJobs({ limit: HISTORY_PAGE_SIZE, offset: historyOffset });
+  const queryClient = useQueryClient();
   const { push } = useToasts();
 
   const selected: RestoreSnapshot | undefined = useMemo(
@@ -133,6 +143,8 @@ export function RestorePage() {
             {
               onSuccess: (job) => {
                 setJobId(job.id);
+                setHistoryOffset(0);
+                void queryClient.invalidateQueries({ queryKey: [...RESTORE_KEY, "jobs"] });
                 setStep("status");
                 push({ tone: "success", title: "Restore started" });
               },
@@ -204,6 +216,55 @@ export function RestorePage() {
                 </div>
               )}
             </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>History</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {history.isLoading ? (
+            <TableSkeleton rows={5} cols={4} />
+          ) : history.data === undefined ? (
+            <p className="text-sm text-destructive">
+              Could not load history: {errorText(history.error)}
+            </p>
+          ) : history.data.items.length === 0 ? (
+            <p className="text-sm text-gray-500">No restore jobs yet.</p>
+          ) : (
+            <>
+              <ul className="flex flex-col gap-1">
+                {history.data.items.map((j) => (
+                  <li key={j.id}>
+                    <button
+                      type="button"
+                      onClick={() => setJobId(j.id)}
+                      title="Track this job above"
+                      className={
+                        j.id === jobId
+                          ? "flex w-full items-center gap-3 rounded-md border border-primary bg-primary/5 px-3 py-2 text-left text-sm"
+                          : "flex w-full items-center gap-3 rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-surface"
+                      }
+                    >
+                      <StateBadge state={j.state} />
+                      <code className="min-w-0 flex-1 truncate font-mono text-xs">{j.id}</code>
+                      <span className="hidden min-w-0 flex-1 truncate text-xs text-gray-500 md:block">
+                        {j.target_path !== undefined && j.target_path !== "" ? j.target_path : j.snapshot_id}
+                      </span>
+                      <span className="shrink-0 text-xs text-gray-500">{formatDateTime(j.created_at)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <Pagination
+                total={history.data.total}
+                limit={HISTORY_PAGE_SIZE}
+                offset={historyOffset}
+                onChange={setHistoryOffset}
+              />
+            </>
           )}
         </CardContent>
       </Card>

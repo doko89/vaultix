@@ -6,6 +6,7 @@ import type {
   PlanRequest,
   RestoreCatalogPage,
   RestoreJob,
+  RestoreJobPage,
   RestorePlan,
 } from "./types";
 
@@ -29,6 +30,10 @@ export function executeRestore(token: string, actor: string): Promise<RestoreJob
 
 export function restoreStatus(jobId: ID): Promise<RestoreJob> {
   return api.getData<RestoreJob>(`/restore/status${qs({ id: jobId })}`);
+}
+
+export function listRestoreJobs(opts: { limit?: number; offset?: number } = {}): Promise<RestoreJobPage> {
+  return api.getData<RestoreJobPage>(`/restore/jobs${qs({ limit: opts.limit, offset: opts.offset })}`);
 }
 
 /** Local session fetch so this feature never imports features/auth. */

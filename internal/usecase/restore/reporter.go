@@ -15,4 +15,5 @@ type JobReporter interface {
 	CreateRestoreJob(ctx context.Context, job *domain.RestoreJob) error
 	UpdateRestoreJob(ctx context.Context, job *domain.RestoreJob) error
 	GetRestoreJob(ctx context.Context, id string) (*domain.RestoreJob, error)
+	ListRestoreJobs(ctx context.Context, opts domain.ListOptions, agentID string) (domain.ListResult[domain.RestoreJob], error)
 }

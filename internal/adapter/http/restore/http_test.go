@@ -102,9 +102,13 @@ type fakeRestores struct {
 	confirmErr error
 	execErr    error
 	statusErr  error
+	listErr    error
 	plan       *restoreuc.Plan
 	job        *domain.RestoreJob
+	jobs       []domain.RestoreJob
 	lastPlan   restoreuc.PlanRequest
+	lastList   domain.ListOptions
+	lastAgent  string
 }
 
 func (f *fakeRestores) Plan(_ context.Context, req restoreuc.PlanRequest) (*restoreuc.Plan, error) {
@@ -131,6 +135,13 @@ func (f *fakeRestores) Status(_ context.Context, _ string) (*domain.RestoreJob, 
 		return nil, f.statusErr
 	}
 	return f.job, nil
+}
+func (f *fakeRestores) List(_ context.Context, opts domain.ListOptions, agentID string) (domain.ListResult[domain.RestoreJob], error) {
+	f.lastList, f.lastAgent = opts, agentID
+	if f.listErr != nil {
+		return domain.ListResult[domain.RestoreJob]{}, f.listErr
+	}
+	return domain.ListResult[domain.RestoreJob]{Items: f.jobs, Total: len(f.jobs)}, nil
 }
 
 // ---------- helpers ----------
@@ -374,6 +385,44 @@ func TestRestore_ConfirmExecuteStatus(t *testing.T) {
 	require.NoError(t, err)
 	status, _ = errorCode(t, resp)
 	require.Equal(t, http.StatusBadRequest, status)
+}
+
+func TestRestore_ListJobsPaginates(t *testing.T) {
+	restores := &fakeRestores{
+		jobs: []domain.RestoreJob{
+			{ID: "j-1", AgentID: "a-1", SnapshotID: "s-1", State: domain.JobSucceeded},
+			{ID: "j-2", AgentID: "a-1", SnapshotID: "s-2", State: domain.JobFailed, ErrorMessage: "boom"},
+		},
+	}
+	srv := testServer(nil, restores)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/restore/jobs?agent_id=a-1&limit=10&offset=5")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var page RestoreJobPageDTO
+	decodeData(t, resp, &page)
+	require.Equal(t, 2, page.Total)
+	require.Len(t, page.Items, 2)
+	require.Equal(t, "j-1", page.Items[0].ID)
+	require.Equal(t, "succeeded", page.Items[0].State)
+	require.Equal(t, 10, page.Limit)
+	require.Equal(t, 5, page.Offset)
+	require.Equal(t, 10, restores.lastList.Limit)
+	require.Equal(t, 5, restores.lastList.Offset)
+	require.Equal(t, "a-1", restores.lastAgent)
+
+	for _, url := range []string{
+		"/api/restore/jobs?limit=0",
+		"/api/restore/jobs?limit=101",
+		"/api/restore/jobs?offset=-1",
+	} {
+		resp, err := http.Get(srv.URL + url)
+		require.NoError(t, err)
+		status, code := errorCode(t, resp)
+		require.Equal(t, http.StatusBadRequest, status, url)
+		require.Equal(t, "validation_error", code, url)
+	}
 }
 
 func TestMount_PanicsOnMissingDeps(t *testing.T) {

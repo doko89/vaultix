@@ -935,6 +935,10 @@ func (r restoreReporter) GetRestoreJob(ctx context.Context, id string) (*domain.
 	return r.repo.GetJob(ctx, id)
 }
 
+func (r restoreReporter) ListRestoreJobs(ctx context.Context, opts domain.ListOptions, agentID string) (domain.ListResult[domain.RestoreJob], error) {
+	return r.repo.ListJobs(ctx, opts, agentID)
+}
+
 // ---- object access for backup/retention ----
 
 // objectHead/objectDelete expose the registry's Head/Delete as the narrow

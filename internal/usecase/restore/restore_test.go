@@ -3,6 +3,7 @@ package restore
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -95,6 +96,25 @@ func (f *fakeReporter) GetRestoreJob(_ context.Context, id string) (*domain.Rest
 		return nil, domain.ErrNotFound
 	}
 	return j, nil
+}
+func (f *fakeReporter) ListRestoreJobs(_ context.Context, opts domain.ListOptions, agentID string) (domain.ListResult[domain.RestoreJob], error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var all []*domain.RestoreJob
+	for _, j := range f.m {
+		if agentID != "" && j.AgentID != agentID {
+			continue
+		}
+		all = append(all, j)
+	}
+	sort.Slice(all, func(i, k int) bool { return all[i].CreatedAt.After(all[k].CreatedAt) })
+	start := min(opts.Offset, len(all))
+	end := min(start+opts.Limit, len(all))
+	out := make([]domain.RestoreJob, 0, end-start)
+	for _, j := range all[start:end] {
+		out = append(out, *j)
+	}
+	return domain.ListResult[domain.RestoreJob]{Items: out, Total: len(all)}, nil
 }
 
 type fakeAgents struct {
@@ -426,4 +446,38 @@ func TestPlan_TargetWithoutAgentsPort(t *testing.T) {
 	s, _, _ := testService(snap) // no Agents wired
 	_, err := s.Plan(context.Background(), PlanRequest{Kind: KindFile, SnapshotID: "s-1", TargetAgentID: "agent-2", RequestedBy: "op"})
 	require.ErrorIs(t, err, domain.ErrValidation)
+}
+
+func TestList_NewestFirstWithAgentFilter(t *testing.T) {
+	s, rep, clock := testService()
+	ctx := context.Background()
+	base := clock.Now()
+	seed := func(id, agent string, age time.Duration) {
+		j := &domain.RestoreJob{ID: id, AgentID: agent, SnapshotID: "s-1",
+			State: domain.JobSucceeded, CreatedAt: base.Add(-age), UpdatedAt: base.Add(-age)}
+		require.NoError(t, rep.CreateRestoreJob(ctx, j))
+	}
+	seed("old", "agent-1", 48*time.Hour)
+	seed("new", "agent-1", time.Hour)
+	seed("other-agent", "agent-2", 2*time.Hour)
+
+	page, err := s.List(ctx, domain.ListOptions{Limit: 10}, "")
+	require.NoError(t, err)
+	require.Equal(t, 3, page.Total)
+	require.Len(t, page.Items, 3)
+	require.Equal(t, "new", page.Items[0].ID)
+	require.Equal(t, "other-agent", page.Items[1].ID)
+	require.Equal(t, "old", page.Items[2].ID)
+
+	filtered, err := s.List(ctx, domain.ListOptions{Limit: 10}, "agent-2")
+	require.NoError(t, err)
+	require.Equal(t, 1, filtered.Total)
+	require.Len(t, filtered.Items, 1)
+	require.Equal(t, "other-agent", filtered.Items[0].ID)
+
+	paged, err := s.List(ctx, domain.ListOptions{Limit: 1, Offset: 1}, "")
+	require.NoError(t, err)
+	require.Equal(t, 3, paged.Total)
+	require.Len(t, paged.Items, 1)
+	require.Equal(t, "other-agent", paged.Items[0].ID)
 }

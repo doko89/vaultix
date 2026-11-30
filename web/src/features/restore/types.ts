@@ -87,6 +87,13 @@ export interface RestoreJob {
   updated_at: string;
 }
 
+export interface RestoreJobPage {
+  items: RestoreJob[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "assigned", "running", "uploading", "verifying"]);
 
 export function isActiveRestoreState(state: string): boolean {

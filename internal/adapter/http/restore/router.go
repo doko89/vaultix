@@ -25,6 +25,7 @@ type RestoreService interface {
 	Confirm(ctx context.Context, planID, actor string) (*restoreuc.Confirmation, error)
 	Execute(ctx context.Context, token, actor string) (*domain.RestoreJob, error)
 	Status(ctx context.Context, jobID string) (*domain.RestoreJob, error)
+	List(ctx context.Context, opts domain.ListOptions, agentID string) (domain.ListResult[domain.RestoreJob], error)
 }
 
 // Deps wires the handlers.
@@ -57,6 +58,7 @@ func Mount(r Router, deps Deps) {
 	r.Post("/api/restore/confirm", h.confirmRestore)
 	r.Post("/api/restore/execute", h.executeRestore)
 	r.Get("/api/restore/status", h.restoreStatus)
+	r.Get("/api/restore/jobs", h.listRestoreJobs)
 }
 
 type handler struct {

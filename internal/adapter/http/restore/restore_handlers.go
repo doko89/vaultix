@@ -106,3 +106,22 @@ func (h *handler) restoreStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, toRestoreJobDTO(job))
 }
+
+// listRestoreJobs handles GET /api/restore/jobs?agent_id=&limit=&offset=....
+func (h *handler) listRestoreJobs(w http.ResponseWriter, r *http.Request) {
+	opts, ok := parseListOptions(w, r)
+	if !ok {
+		return
+	}
+	agentID := strings.TrimSpace(r.URL.Query().Get("agent_id"))
+	page, err := h.restores.List(r.Context(), opts, agentID)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	dto := RestoreJobPageDTO{Items: []RestoreJobDTO{}, Total: page.Total, Limit: opts.Limit, Offset: opts.Offset}
+	for i := range page.Items {
+		dto.Items = append(dto.Items, toRestoreJobDTO(&page.Items[i]))
+	}
+	writeJSON(w, http.StatusOK, dto)
+}

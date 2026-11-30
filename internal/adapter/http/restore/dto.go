@@ -225,3 +225,11 @@ func toRestoreJobDTO(j *domain.RestoreJob) RestoreJobDTO {
 		ApprovedBy: j.ApprovedBy, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt,
 	}
 }
+
+// RestoreJobPageDTO is a paginated restore-job history listing.
+type RestoreJobPageDTO struct {
+	Items  []RestoreJobDTO `json:"items"`
+	Total  int             `json:"total"`
+	Limit  int             `json:"limit"`
+	Offset int             `json:"offset"`
+}
