@@ -32,7 +32,10 @@ type Router interface {
 // over the sibling usecases — and passes it as Deps.Dashboard.
 type DashboardSource interface {
 	AgentCounts(ctx context.Context) (AgentCounts, error)
-	JobsByStatus(ctx context.Context) (map[domain.JobState]int64, error)
+	// JobsByStatus counts jobs completed (or created, if still active)
+	// within the last days days, so stale history never skews the
+	// dashboard health stats.
+	JobsByStatus(ctx context.Context, days int) (map[domain.JobState]int64, error)
 	RecentJobs(ctx context.Context, limit int) ([]JobSummary, error)
 	LastBackupPerAgent(ctx context.Context) ([]LastBackup, error)
 	LastBackupPerPolicy(ctx context.Context) ([]LastBackup, error)

@@ -28,16 +28,17 @@ func discardLogger() *slog.Logger {
 // ---- fakes ----
 
 type fakeDashboard struct {
-	counts    platform.AgentCounts
-	byStatus  map[domain.JobState]int64
-	recent    []platform.JobSummary
-	perAgent  []platform.LastBackup
-	perPolicy []platform.LastBackup
-	gaps      []platform.PolicyGap
-	trend     []platform.DayPoint
-	storage   platform.StorageUsage
-	err       error
-	failOn    string // fail only this method ("" = fail all when err set)
+	counts     platform.AgentCounts
+	byStatus   map[domain.JobState]int64
+	statusDays int
+	recent     []platform.JobSummary
+	perAgent   []platform.LastBackup
+	perPolicy  []platform.LastBackup
+	gaps       []platform.PolicyGap
+	trend      []platform.DayPoint
+	storage    platform.StorageUsage
+	err        error
+	failOn     string // fail only this method ("" = fail all when err set)
 }
 
 func (f *fakeDashboard) fail(method string) error {
@@ -53,7 +54,8 @@ func (f *fakeDashboard) fail(method string) error {
 func (f *fakeDashboard) AgentCounts(context.Context) (platform.AgentCounts, error) {
 	return f.counts, f.fail("counts")
 }
-func (f *fakeDashboard) JobsByStatus(context.Context) (map[domain.JobState]int64, error) {
+func (f *fakeDashboard) JobsByStatus(_ context.Context, days int) (map[domain.JobState]int64, error) {
+	f.statusDays = days
 	if f.byStatus == nil {
 		f.byStatus = map[domain.JobState]int64{}
 	}
@@ -432,6 +434,8 @@ func TestDashboardBadParams(t *testing.T) {
 		"/api/dashboard?trend_days=0",
 		"/api/dashboard?trend_days=abc",
 		"/api/dashboard?gap_days=0",
+		"/api/dashboard?failed_days=0",
+		"/api/dashboard?failed_days=abc",
 	} {
 		rec := httptest.NewRecorder()
 		m.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
@@ -441,6 +445,25 @@ func TestDashboardBadParams(t *testing.T) {
 	rec := httptest.NewRecorder()
 	m.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/dashboard?recent_limit=0", nil))
 	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestDashboardFailedDaysWindow(t *testing.T) {
+	fake := &fakeDashboard{}
+	m := testMux(t, platform.Deps{Dashboard: fake})
+
+	for _, tc := range []struct {
+		target string
+		want   int
+	}{
+		{"/api/dashboard", 7},
+		{"/api/dashboard?failed_days=30", 30},
+		{"/api/dashboard?failed_days=500", 90}, // clamped like trend_days
+	} {
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, nil))
+		require.Equal(t, http.StatusOK, rec.Code, tc.target)
+		assert.Equal(t, tc.want, fake.statusDays, tc.target)
+	}
 }
 
 func TestRuleNotFoundAndBadBody(t *testing.T) {

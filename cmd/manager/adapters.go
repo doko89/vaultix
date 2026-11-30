@@ -1099,7 +1099,14 @@ func (d *dashboardSource) AgentCounts(ctx context.Context) (platformhttp.AgentCo
 	}
 }
 
-func (d *dashboardSource) JobsByStatus(ctx context.Context) (map[domain.JobState]int64, error) {
+func (d *dashboardSource) JobsByStatus(ctx context.Context, days int) (map[domain.JobState]int64, error) {
+	if days <= 0 {
+		days = 7
+	}
+	if days > 90 {
+		days = 90
+	}
+	cutoff := d.clock.Now().AddDate(0, 0, -days)
 	out := map[domain.JobState]int64{}
 	for offset := 0; ; offset += dashboardPageSize {
 		res, err := d.jobs.ListJobs(ctx,
@@ -1107,8 +1114,11 @@ func (d *dashboardSource) JobsByStatus(ctx context.Context) (map[domain.JobState
 		if err != nil {
 			return nil, err
 		}
-		for _, j := range res.Items {
-			out[j.State]++
+		for i := range res.Items {
+			if jobTime(&res.Items[i]).Before(cutoff) {
+				continue
+			}
+			out[res.Items[i].State]++
 		}
 		if len(res.Items) < dashboardPageSize {
 			return out, nil

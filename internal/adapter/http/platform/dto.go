@@ -70,7 +70,9 @@ type StorageUsage struct {
 
 // DashboardDTO is the GET /api/dashboard response.
 type DashboardDTO struct {
-	Agents                 AgentCounts      `json:"agents"`
+	Agents AgentCounts `json:"agents"`
+	// JobsByStatus counts jobs completed (or created, if still active)
+	// within the failed_days window (default 7), not all-time history.
 	JobsByStatus           map[string]int64 `json:"jobs_by_status"`
 	RecentJobs             []JobSummary     `json:"recent_jobs"`
 	LastBackupPerAgent     []LastBackup     `json:"last_backup_per_agent"`

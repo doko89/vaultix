@@ -38,7 +38,7 @@ function LoadedDashboard({ dashboard }: { dashboard: Dashboard }) {
     { label: "Total agents", value: String(dashboard.agents.total) },
     { label: "Online", value: String(dashboard.agents.online) },
     { label: "Offline", value: String(dashboard.agents.offline) },
-    { label: "Failed jobs", value: String(failed) },
+    { label: "Failed jobs (last 7 days)", value: String(failed) },
   ];
 
   return (
