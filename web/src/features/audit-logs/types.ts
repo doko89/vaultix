@@ -53,4 +53,7 @@ export const AUDIT_ACTIONS = [
   "oidc_change",
   "oidc_link_change",
   "notification_send",
+  "db_credential_issue",
+  "direct_upload_credential_issue",
+  "key_issue",
 ] as const;
