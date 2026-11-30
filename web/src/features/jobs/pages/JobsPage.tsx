@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Play } from "lucide-react";
 import type { ID, JobState } from "@/shared/types";
 import { errorText } from "@/shared/lib/api";
@@ -249,7 +249,17 @@ function JobDetail({ jobId, onClose }: { jobId: ID | undefined; onClose: () => v
   );
 }
 
-function JobRow({ job, selected, onSelect }: { job: Job; selected: boolean; onSelect: () => void }) {
+function JobRow({
+  job,
+  agentName,
+  selected,
+  onSelect,
+}: {
+  job: Job;
+  agentName: string | undefined;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   return (
     <tr
       className={
@@ -265,8 +275,11 @@ function JobRow({ job, selected, onSelect }: { job: Job; selected: boolean; onSe
       <td className="py-2 pr-4 font-mono text-xs" title={job.id}>
         {job.id.slice(0, 8)}…
       </td>
-      <td className="py-2 pr-4 font-mono text-xs" title={job.agent_id}>
-        {job.agent_id.slice(0, 8)}…
+      <td
+        className={agentName === undefined ? "py-2 pr-4 font-mono text-xs" : "py-2 pr-4 text-xs font-medium"}
+        title={job.agent_id}
+      >
+        {agentName ?? `${job.agent_id.slice(0, 8)}…`}
       </td>
       <td className="w-32 py-2 pr-4">
         <Progress value={job.progress} />
@@ -295,6 +308,11 @@ export function JobsPage() {
     limit: PAGE_SIZE,
     offset,
   });
+  const agents = useAgents({ limit: 200 });
+  const agentNameById = useMemo(
+    () => new Map((agents.data?.items ?? []).map((a) => [a.id, a.hostname] as const)),
+    [agents.data],
+  );
 
   function resetOffset(): void {
     setOffset(0);
@@ -380,6 +398,7 @@ export function JobsPage() {
                     <JobRow
                       key={job.id}
                       job={job}
+                      agentName={agentNameById.get(job.agent_id)}
                       selected={selected === job.id}
                       onSelect={() => setSelected((prev) => (prev === job.id ? undefined : job.id))}
                     />
