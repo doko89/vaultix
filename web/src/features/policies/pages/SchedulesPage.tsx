@@ -283,7 +283,8 @@ function fromLocalInput(local: string): string | undefined {
   return d.toISOString();
 }
 
-function cadenceOf(s: Schedule): string {
+// Shared with global search so schedule subtitles read the same everywhere.
+export function cadenceOf(s: Schedule): string {
   switch (s.kind) {
     case "one_time":
       return `once at ${formatDateTime(s.run_at)}`;

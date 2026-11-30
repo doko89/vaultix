@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bell,
   CalendarClock,
@@ -23,7 +23,7 @@ import { displayName, isAdmin } from "@/features/auth/types";
 import { useLogout, useMe } from "@/features/auth/hooks";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
-import { Input } from "@/shared/ui/input";
+import { GlobalSearchModal } from "@/features/search/GlobalSearchModal";
 
 // DESIGN section 3: sidebar (one entry per PRD section 8) + topbar
 // (global search, Manager connectivity, user menu + logout) + content.
@@ -73,10 +73,22 @@ function SidebarNav({ onNavigate, admin }: { onNavigate?: () => void; admin: boo
 
 export function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const location = useLocation();
   const { data: session, isLoading, isError } = useMe();
   const logout = useLogout();
   const admin = isAdmin(session ?? undefined);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent): void {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (!isLoading && session === null) {
     const next = `${location.pathname}${location.search}`;
@@ -133,16 +145,18 @@ export function AppShell() {
             <span className="sr-only">Open navigation</span>
           </Button>
           <div className="relative hidden max-w-sm flex-1 sm:block">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gray-500"
-              aria-hidden
-            />
-            <Input
-              type="search"
-              placeholder="Search agents, policies, jobs…"
-              aria-label="Global search"
-              className="pl-9"
-            />
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Open global search"
+              className="flex h-9 w-full items-center gap-2 rounded-md border border-border bg-background px-3 py-1 text-sm text-gray-500 hover:bg-surface"
+            >
+              <Search className="size-4 shrink-0" aria-hidden />
+              <span className="flex-1 truncate text-left">Search agents, policies, schedules…</span>
+              <kbd className="shrink-0 rounded border border-border bg-surface px-1.5 text-xs">
+                ⌘K
+              </kbd>
+            </button>
           </div>
           <div className="ml-auto flex items-center gap-3">
             <span className="hidden items-center gap-2 text-xs text-gray-500 md:flex">
@@ -175,6 +189,7 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+      <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
     </div>
   );
 }
