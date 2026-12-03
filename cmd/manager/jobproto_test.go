@@ -132,7 +132,16 @@ func (f *memPolicies) GetPolicy(_ context.Context, id string) (*domain.BackupPol
 func (f *memPolicies) UpdatePolicy(_ context.Context, _ *domain.BackupPolicy) error { return nil }
 func (f *memPolicies) DeletePolicy(_ context.Context, _ string) error               { return nil }
 func (f *memPolicies) ListPolicies(_ context.Context, _ domain.ListOptions) (domain.ListResult[domain.BackupPolicy], error) {
-	return domain.ListResult[domain.BackupPolicy]{}, nil
+	ids := make([]string, 0, len(f.policies))
+	for id := range f.policies {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := domain.ListResult[domain.BackupPolicy]{Total: len(ids)}
+	for _, id := range ids {
+		out.Items = append(out.Items, *f.policies[id])
+	}
+	return out, nil
 }
 func (f *memPolicies) PublishVersion(_ context.Context, _ *domain.BackupPolicyVersion) error {
 	return nil

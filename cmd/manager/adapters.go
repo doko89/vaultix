@@ -229,12 +229,20 @@ func isUUID(s string) bool {
 // data-key envelopes from the pinned policy version. Both may be nil in
 // partial wirings (completion/issuance then report explicit errors).
 type agentJobQueue struct {
-	jobs     *jobuc.Service
-	agents   domain.AgentRepository
-	policies domain.PolicyRepository
-	backup   *backupuc.Service
-	keys     *keyIssuer
-	log      *slog.Logger
+	jobs      *jobuc.Service
+	agents    domain.AgentRepository
+	policies  domain.PolicyRepository
+	backup    *backupuc.Service
+	keys      *keyIssuer
+	retention RetentionEnqueuer
+	log       *slog.Logger
+}
+
+// RetentionEnqueuer is the narrow seam to the scheduler's retention queue.
+// A verified backup completion enqueues one pass per policy (best effort);
+// the daily sweep in serve.go covers jobs that never complete.
+type RetentionEnqueuer interface {
+	EnqueueRetention(ctx context.Context, args scheduler.RetentionArgs) error
 }
 
 // Poll assigns due jobs and maps them onto the narrow agent shape. The
@@ -875,25 +883,36 @@ func (r *recurringRunner) RunScheduled(ctx context.Context, fire scheduleuc.Fire
 
 // ---- retention enforcer ----
 
+// retentionRuleStore is the narrow seam to the retention_rules table: an
+// explicit per-policy override. Most policies never get a row (policy
+// create/update stores the rule on the frozen version instead), so the
+// enforcer falls back to the active version (see resolveRule).
+type retentionRuleStore interface {
+	GetByPolicy(ctx context.Context, policyID string) (repo.RetentionRecord, error)
+	RecordRun(ctx context.Context, policyID string) error
+}
+
 // retentionEnforcer implements scheduler.RetentionEnforcer over the
-// retention usecase: load the policy rule, Evaluate, then Apply. Policies
-// without a rule, and plans that would delete the last valid recovery
-// point, are skipped without error (the recovery-point floor holds).
+// retention usecase: resolve the policy rule, Evaluate, then Apply.
+// Policies without any rule, and plans that would delete the last valid
+// recovery point, are skipped without error (the recovery-point floor
+// holds).
 type retentionEnforcer struct {
 	retention *retentionuc.Service
-	rules     *repo.RetentionStore
+	rules     retentionRuleStore
+	policies  domain.PolicyRepository
 	log       *slog.Logger
 }
 
 func (e *retentionEnforcer) EnforceRetention(ctx context.Context, policyID string) error {
-	rec, err := e.rules.GetByPolicy(ctx, policyID)
+	rule, hadRow, err := e.resolveRule(ctx, policyID)
 	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return nil
-		}
-		return fmt.Errorf("retention rule for policy %s: %w", policyID, err)
+		return err
 	}
-	plan, err := e.retention.Evaluate(ctx, policyID, rec.Rule,
+	if rule == nil {
+		return nil // no rule anywhere: nothing to enforce
+	}
+	plan, err := e.retention.Evaluate(ctx, policyID, *rule,
 		retentionuc.EvaluateOptions{Actor: "scheduler"})
 	if err != nil {
 		return err
@@ -906,12 +925,44 @@ func (e *retentionEnforcer) EnforceRetention(ctx context.Context, policyID strin
 	if _, err := e.retention.Apply(ctx, plan, retentionuc.ApplyOptions{}); err != nil {
 		return err
 	}
+	if !hadRow {
+		return nil // version-sourced rule: no row to stamp
+	}
 	if err := e.rules.RecordRun(ctx, policyID); err != nil {
 		// The deletions already applied; a retry would be a harmless
 		// no-op, so log instead of failing the pass.
 		e.log.Warn("retention pass applied but run stamp failed", "policy_id", policyID, "error", err)
 	}
 	return nil
+}
+
+// resolveRule returns the effective retention rule: the explicit
+// retention_rules row when present, else the active policy version's rule
+// (the source of truth every policy create/update writes). hadRow reports
+// which source won so the caller stamps runs only on real rows.
+func (e *retentionEnforcer) resolveRule(ctx context.Context, policyID string) (rule *domain.RetentionRule, hadRow bool, err error) {
+	rec, err := e.rules.GetByPolicy(ctx, policyID)
+	if err == nil {
+		return &rec.Rule, true, nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return nil, false, fmt.Errorf("retention rule for policy %s: %w", policyID, err)
+	}
+	p, err := e.policies.GetPolicy(ctx, policyID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("retention policy %s: %w", policyID, err)
+	}
+	v, err := e.policies.GetVersion(ctx, policyID, p.CurrentVersion)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("retention version for policy %s: %w", policyID, err)
+	}
+	return &v.Retention, false, nil
 }
 
 // ---- restore reporter ----

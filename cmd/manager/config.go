@@ -65,6 +65,9 @@ type Config struct {
 	UpdateAPI string `mapstructure:"update_api"`
 	// UpdateCheckIntervalSecs ticks agent-binary sync; <=0 disables.
 	UpdateCheckIntervalSecs int `mapstructure:"update_check_interval_seconds"`
+	// RetentionSweepIntervalSecs ticks the retention sweep over all
+	// enabled policies; <=0 disables (per-completion passes still run).
+	RetentionSweepIntervalSecs int `mapstructure:"retention_sweep_interval_seconds"`
 
 	S3   S3Config   `mapstructure:"s3"`
 	SMTP SMTPConfig `mapstructure:"smtp"`
@@ -108,6 +111,13 @@ func (c Config) UpdateCheckInterval() time.Duration {
 		return 0
 	}
 	return time.Duration(c.UpdateCheckIntervalSecs) * time.Second
+}
+
+func (c Config) RetentionSweepInterval() time.Duration {
+	if c.RetentionSweepIntervalSecs <= 0 {
+		return 0
+	}
+	return time.Duration(c.RetentionSweepIntervalSecs) * time.Second
 }
 
 // UpdateRepoOrDefault returns the release repo to sync agent binaries from.
@@ -240,6 +250,7 @@ func loadConfig(configPath string) (Config, error) {
 	viper.SetDefault("update_repo", "doko89/vaultix")
 	viper.SetDefault("update_api", "https://api.github.com")
 	viper.SetDefault("update_check_interval_seconds", 21600)
+	viper.SetDefault("retention_sweep_interval_seconds", 86400)
 
 	if err := viper.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {

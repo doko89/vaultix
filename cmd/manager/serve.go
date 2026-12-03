@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -327,7 +328,7 @@ func wire(ctx context.Context, pool *pgxpool.Pool, cfg Config, log *slog.Logger,
 
 	sched, err := scheduler.New(
 		scheduler.Config{ShutdownTimeout: cfg.ShutdownTimeout(), Logger: log},
-		jobSvc, &retentionEnforcer{retention: retentionSvc, rules: repos.Retention, log: log})
+		jobSvc, &retentionEnforcer{retention: retentionSvc, rules: repos.Retention, policies: repos.Policies, log: log})
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
@@ -345,6 +346,9 @@ func wire(ctx context.Context, pool *pgxpool.Pool, cfg Config, log *slog.Logger,
 	go runDispatcher(ctx, log, scheduleSvc, runner, gate, notifSvc, cfg.DispatchInterval())
 	if interval := cfg.UpdateCheckInterval(); interval > 0 {
 		go runUpdateChecker(ctx, log, updateSvc, interval)
+	}
+	if interval := cfg.RetentionSweepInterval(); interval > 0 {
+		go runRetentionSweep(ctx, log, repos.Policies, sched, interval)
 	}
 
 	keys := keyIssuerFor(repos, storageBox, auditSvc, log)
@@ -379,7 +383,7 @@ func wire(ctx context.Context, pool *pgxpool.Pool, cfg Config, log *slog.Logger,
 				Discovery: discoverySvc,
 				Jobs: &agentJobQueue{
 					jobs: jobSvc, agents: repos.Agents, policies: repos.Policies,
-					backup: backupSvc, keys: keys, log: log,
+					backup: backupSvc, keys: keys, retention: sched, log: log,
 				},
 				Grants:   dataPlane,
 				Restores: dataPlane,
@@ -580,6 +584,71 @@ func runDispatcher(ctx context.Context, log *slog.Logger, schedules *scheduleuc.
 			}
 		}
 	}
+}
+
+// runRetentionSweep enqueues one retention pass per enabled policy on boot
+// and every tick. Per-completion passes (see triggerRetention) handle the
+// common case; the sweep re-covers policies whose jobs never complete and
+// prunes the pre-fix backlog on first boot after upgrade.
+func runRetentionSweep(ctx context.Context, log *slog.Logger, policies domain.PolicyRepository, enqueuer RetentionEnqueuer, interval time.Duration) {
+	sweepOnce := func() {
+		n, err := sweepRetentionOnce(ctx, policies, enqueuer)
+		if err != nil {
+			log.Warn("retention sweep failed", "error", err)
+			return
+		}
+		if n > 0 {
+			log.Info("retention sweep enqueued passes", "policies", n)
+		}
+	}
+	sweepOnce()
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			sweepOnce()
+		}
+	}
+}
+
+// sweepRetentionOnce enqueues one retention pass per enabled policy.
+// Per-policy enqueue failures are counted as errors without aborting the
+// sweep; a policy-list failure aborts with no partial retry semantics
+// (the next tick re-covers).
+func sweepRetentionOnce(ctx context.Context, policies domain.PolicyRepository, enqueuer RetentionEnqueuer) (int, error) {
+	var enqueued int
+	var failures []string
+	const pageSize = 100
+	for offset := 0; ; offset += pageSize {
+		res, err := policies.ListPolicies(ctx, domain.ListOptions{Limit: pageSize, Offset: offset})
+		if err != nil {
+			return enqueued, err
+		}
+		for _, p := range res.Items {
+			if !p.Enabled {
+				continue
+			}
+			if err := enqueuer.EnqueueRetention(ctx, scheduler.RetentionArgs{
+				PolicyID: p.ID,
+				Trigger:  "sweep",
+			}); err != nil {
+				failures = append(failures, p.ID+": "+err.Error())
+				continue
+			}
+			enqueued++
+		}
+		if len(res.Items) < pageSize {
+			break
+		}
+	}
+	if len(failures) > 0 {
+		return enqueued, fmt.Errorf("retention sweep: %d enqueue failure(s): %s",
+			len(failures), strings.Join(failures, "; "))
+	}
+	return enqueued, nil
 }
 
 func newLogger(level string) *slog.Logger {

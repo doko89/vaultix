@@ -25,7 +25,8 @@ func (BackupExecutionArgs) Queue() string { return QueueBackup }
 // RetentionArgs triggers one retention-enforcement pass for a policy.
 type RetentionArgs struct {
 	PolicyID string `json:"policy_id"`
-	// Trigger records what scheduled the pass: "schedule" | "manual".
+	// Trigger records what scheduled the pass:
+	// "job-complete" (verified backup) | "sweep" (daily ticker) | "manual".
 	Trigger string `json:"trigger"`
 }
 

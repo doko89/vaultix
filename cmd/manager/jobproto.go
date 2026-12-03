@@ -11,6 +11,7 @@ import (
 	"time"
 
 	agentshttp "github.com/vaultix/vaultix/internal/adapter/http/agents"
+	"github.com/vaultix/vaultix/internal/adapter/scheduler"
 	"github.com/vaultix/vaultix/internal/domain"
 	audituc "github.com/vaultix/vaultix/internal/usecase/audit"
 	backupuc "github.com/vaultix/vaultix/internal/usecase/backup"
@@ -111,7 +112,26 @@ func (q *agentJobQueue) CompleteWithManifest(ctx context.Context, agentID string
 	if err != nil {
 		return nil, err
 	}
+	if res.OK {
+		q.triggerRetention(ctx, done.PolicyID)
+	}
 	return &agentshttp.CompletionOutcome{Verified: res.OK, SnapshotID: done.SnapshotID}, nil
+}
+
+// triggerRetention enqueues one retention pass for a verified completion.
+// Best effort: the job already succeeded, so an enqueue failure only logs
+// (the daily sweep re-covers the policy).
+func (q *agentJobQueue) triggerRetention(ctx context.Context, policyID string) {
+	if q.retention == nil {
+		return
+	}
+	if err := q.retention.EnqueueRetention(ctx, scheduler.RetentionArgs{
+		PolicyID: policyID,
+		Trigger:  "job-complete",
+	}); err != nil {
+		q.log.Warn("retention enqueue after completion failed; sweep will retry",
+			"policy_id", policyID, "error", err)
+	}
 }
 
 // outcome maps the narrow agent report onto a job outcome with the given
